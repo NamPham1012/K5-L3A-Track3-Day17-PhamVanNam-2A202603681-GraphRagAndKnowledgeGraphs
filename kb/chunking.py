@@ -45,8 +45,54 @@ def heading_chunks(page: dict, max_chars: int = 2000) -> list[dict]:
         most ~max_chars, each piece keeping the same breadcrumb.
       * Chunk text = breadcrumb + "\\n\\n" + body. Use _chunk() to build the dict.
     """
-    # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
-    raise NotImplementedError("TODO(Part 2): walk the lines, track the heading path, flush a chunk per section")
+    title = page["title"]
+    out: list[dict] = []                  # các chunk đã sinh ra (kết quả)
+    path: list[tuple[int, str]] = []      # NGĂN XẾP heading: [(2,"Setup"), (3,"Tiles")]
+    body: list[str] = []                  # BỘ ĐỆM các dòng của section đang gom
+    in_fence = False                      # đang ở trong ``` code fence hay không
+
+    def breadcrumb() -> str:  #ghép title với mọi heading đang trong stack:
+        return " > ".join([title] + [text for _, text in path]) # path = [(2,"Setup"), (3,"Tiles")]  →  "Map mode > Setup > Tiles"
+
+    def split_long(text: str) -> list[str]:
+        """Group blank-line-separated blocks into pieces of at most ~max_chars."""
+        pieces, cur = [], ""
+        for block in re.split(r"\n\s*\n", text):    # tách theo dòng trống
+            if cur and len(cur) + 2 + len(block) > max_chars:
+                pieces.append(cur)                    # chốt mảnh cũ, mở mảnh mới
+                cur = block
+            else:
+                cur = f"{cur}\n\n{block}" if cur else block   # còn chỗ → gộp tiếp
+        if cur:
+            pieces.append(cur)
+        return pieces
+
+    def flush() -> None:   # trái tim của hàm, "chốt sổ" section đang gom
+        text = "\n".join(body).strip()
+        body.clear()                       # dọn bộ đệm cho section sau
+        if not text:                       # rule 3: skip empty sections
+            return
+        crumb = breadcrumb()               # rule 3: section rỗng → KHÔNG sinh chunk
+        for piece in (split_long(text) if len(text) > max_chars else [text]):
+            out.append(_chunk(page, len(out), crumb, f"{crumb}\n\n{piece}"))
+
+    for line in page["markdown"].splitlines():
+        if _FENCE.match(line.strip()):     # (A) gặp ``` → ĐẢO trạng thái, dòng vẫn vào body
+            in_fence = not in_fence
+            body.append(line)
+            continue
+        m = None if in_fence else _HEADING.match(line)    # (B) trong fence → KHÔNG BAO GIỜ là heading
+        if not m:
+            body.append(line)
+            continue                       #     dòng thường → vào body
+        flush()                            # (C) gặp heading thật → chốt section cũ TRƯỚC
+        level, text = len(m.group(1)), m.group(2).strip()
+        while path and path[-1][0] >= level:   # bỏ heading cùng cấp và sâu hơn
+            path.pop()
+        if level > 1:                      # H1 = title → không push
+            path.append((level, text))
+    flush()
+    return out
 
 
 def _chunk(page: dict, i: int, breadcrumb: str, text: str) -> dict:
